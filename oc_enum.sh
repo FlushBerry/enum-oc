@@ -348,6 +348,18 @@ grep_sensitive() {
   printf "%s\n%s\n" "$primary" "$advanced" | sed '/^$/d' | awk '!seen[$0]++'
 }
 
+# --- Normaliser un compteur en entier (évite les cas "0\n0") ---
+to_int() {
+  local raw="$1"
+  local n
+  n=$(echo "$raw" | tr -cd '0-9\n' | tail -n1)
+  if [ -n "$n" ]; then
+    echo "$n"
+  else
+    echo "0"
+  fi
+}
+
 # --- Décodage base64 des secrets ---
 decode_secret_data() {
   local secret_name="$1"
@@ -2769,7 +2781,8 @@ except:
   # --- OAuthAccessTokens ---
   section "OAuthAccessTokens actifs"
   local token_count
-  token_count=$(oc get oauthaccesstokens 2>/dev/null | wc -l || echo "0")
+  token_count=$(oc get oauthaccesstokens 2>/dev/null | wc -l || true)
+  token_count=$(to_int "$token_count")
   if [ "${token_count:-0}" -gt 1 ]; then
     info "Tokens OAuth actifs: $((token_count - 1))"
     hint "oc get oauthaccesstokens"
@@ -3051,24 +3064,29 @@ family_19_positives() {
   pods_json=$(oc get pods -n "$NS" -o json 2>/dev/null)
   if [ -n "$pods_json" ]; then
     local priv_count
-    priv_count=$(echo "$pods_json" | grep -c '"privileged": true' || echo "0")
+    priv_count=$(echo "$pods_json" | grep -c '"privileged": true' 2>/dev/null || true)
+    priv_count=$(to_int "$priv_count")
     [ "${priv_count:-0}" -eq 0 ] && ok "Aucun pod privilegié dans ${NS}"
 
     local hostpid_count
-    hostpid_count=$(echo "$pods_json" | grep -c '"hostPID": true' || echo "0")
+    hostpid_count=$(echo "$pods_json" | grep -c '"hostPID": true' 2>/dev/null || true)
+    hostpid_count=$(to_int "$hostpid_count")
     [ "${hostpid_count:-0}" -eq 0 ] && ok "Aucun pod avec hostPID dans ${NS}"
 
     local hostnet_count
-    hostnet_count=$(echo "$pods_json" | grep -c '"hostNetwork": true' || echo "0")
+    hostnet_count=$(echo "$pods_json" | grep -c '"hostNetwork": true' 2>/dev/null || true)
+    hostnet_count=$(to_int "$hostnet_count")
     [ "${hostnet_count:-0}" -eq 0 ] && ok "Aucun pod avec hostNetwork dans ${NS}"
 
     local root_count
-    root_count=$(echo "$pods_json" | grep -c '"runAsUser": 0' || echo "0")
+    root_count=$(echo "$pods_json" | grep -c '"runAsUser": 0' 2>/dev/null || true)
+    root_count=$(to_int "$root_count")
     [ "${root_count:-0}" -eq 0 ] && ok "Aucun pod exécuté en root (runAsUser: 0) dans ${NS}"
 
     # automountServiceAccountToken=false
     local no_automount
-    no_automount=$(echo "$pods_json" | grep -c '"automountServiceAccountToken": false' || echo "0")
+    no_automount=$(echo "$pods_json" | grep -c '"automountServiceAccountToken": false' 2>/dev/null || true)
+    no_automount=$(to_int "$no_automount")
     if [ "${no_automount:-0}" -gt 0 ]; then
       ok "Pods avec automountServiceAccountToken=false: ${no_automount}"
     fi
@@ -3076,28 +3094,32 @@ family_19_positives() {
 
   # --- NetworkPolicies ---
   local np_count
-  np_count=$(oc get networkpolicies -n "$NS" --no-headers 2>/dev/null | wc -l || echo "0")
+  np_count=$(oc get networkpolicies -n "$NS" --no-headers 2>/dev/null | wc -l || true)
+  np_count=$(to_int "$np_count")
   if [ "${np_count:-0}" -gt 0 ]; then
     ok "NetworkPolicies en place: ${np_count} règles dans ${NS}"
   fi
 
   # --- ResourceQuotas ---
   local rq_count
-  rq_count=$(oc get resourcequota -n "$NS" --no-headers 2>/dev/null | wc -l || echo "0")
+  rq_count=$(oc get resourcequota -n "$NS" --no-headers 2>/dev/null | wc -l || true)
+  rq_count=$(to_int "$rq_count")
   if [ "${rq_count:-0}" -gt 0 ]; then
     ok "ResourceQuotas configurées dans ${NS}"
   fi
 
   # --- LimitRanges ---
   local lr_count
-  lr_count=$(oc get limitrange -n "$NS" --no-headers 2>/dev/null | wc -l || echo "0")
+  lr_count=$(oc get limitrange -n "$NS" --no-headers 2>/dev/null | wc -l || true)
+  lr_count=$(to_int "$lr_count")
   if [ "${lr_count:-0}" -gt 0 ]; then
     ok "LimitRanges configurées dans ${NS}"
   fi
 
   # --- SCC restricted ---
   local restricted_pods
-  restricted_pods=$(oc get pods -n "$NS" -o jsonpath='{range .items[*]}{.metadata.annotations.openshift\.io/scc}{"\n"}{end}' 2>/dev/null | grep -c "restricted" || echo "0")
+  restricted_pods=$(oc get pods -n "$NS" -o jsonpath='{range .items[*]}{.metadata.annotations.openshift\.io/scc}{"\n"}{end}' 2>/dev/null | grep -c "restricted" 2>/dev/null || true)
+  restricted_pods=$(to_int "$restricted_pods")
   if [ "${restricted_pods:-0}" -gt 0 ]; then
     ok "Pods sous SCC 'restricted': ${restricted_pods}"
   fi
@@ -3478,15 +3500,20 @@ summary() {
   local console_file="${OUTDIR}/console_output.txt"
   if [ -f "$console_file" ]; then
     local criticals
-    criticals=$(grep -c '‼️\|CRITICAL\|CRITIQUE' "$console_file" 2>/dev/null || echo "0")
+    criticals=$(grep -c '‼️\|CRITICAL\|CRITIQUE' "$console_file" 2>/dev/null || true)
+    criticals=$(to_int "$criticals")
     local highs
-    highs=$(grep -c '🔴\|HIGH\|HAUTE' "$console_file" 2>/dev/null || echo "0")
+    highs=$(grep -c '🔴\|HIGH\|HAUTE' "$console_file" 2>/dev/null || true)
+    highs=$(to_int "$highs")
     local mediums
-    mediums=$(grep -c '🟠\|MEDIUM\|MOYENNE' "$console_file" 2>/dev/null || echo "0")
+    mediums=$(grep -c '🟠\|MEDIUM\|MOYENNE' "$console_file" 2>/dev/null || true)
+    mediums=$(to_int "$mediums")
     local lows
-    lows=$(grep -c '🟡\|LOW\|FAIBLE' "$console_file" 2>/dev/null || echo "0")
+    lows=$(grep -c '🟡\|LOW\|FAIBLE' "$console_file" 2>/dev/null || true)
+    lows=$(to_int "$lows")
     local oks
-    oks=$(grep -c '\[✔\]' "$console_file" 2>/dev/null || echo "0")
+    oks=$(grep -c '\[✔\]' "$console_file" 2>/dev/null || true)
+    oks=$(to_int "$oks")
 
     echo -e "  ${RED}${BOLD}Critiques:  ${criticals}${NC}"
     echo -e "  ${RED}Hautes:     ${highs}${NC}"
